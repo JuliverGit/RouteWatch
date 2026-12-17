@@ -1,4 +1,5 @@
-// Applies the numbered SQL files in ./migrations to the database, once each, in order.  Usage: npm run db:migrate
+// Applies the numbered SQL files in ./migrations to the database, once each, in order.
+// Usage: npm run db:migrate (local PostgreSQL), npm run db:migrate:neon (Neon, settings from server/.env.neon; see db-guard.js)
 // Safe to run again: applied migrations are recorded in schema_migrations and skipped. If an applied file was
 // edited afterwards (its checksum changed) this stops instead of guessing.
 //
@@ -13,7 +14,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { createOwnerPool } from "./db.js";
+import { createOwnerPool, databaseAccess } from "./db.js";
+import { describeAccess } from "./db-guard.js";
 import { checkOwner, dbTarget, grantDecision } from "./db-config.js";
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "migrations");
@@ -105,6 +107,6 @@ export async function migrate({ log = console.log } = {}) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  try { await migrate(); }
+  try { console.log(`[db] target: ${describeAccess(databaseAccess())}`); await migrate(); }
   catch (e) { console.error(`Migration failed: ${e.message}`); process.exit(1); }
 }

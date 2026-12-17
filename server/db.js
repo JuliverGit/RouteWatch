@@ -12,6 +12,10 @@
 import fs from "node:fs";
 import pg from "pg";
 import { dbTarget, isLocalHost, checkOwner, startupParams } from "./db-config.js";
+import { checkDatabaseAccess, serverEntry } from "./db-guard.js";
+
+/** Which database this process may use (db-guard.js), checked before every pool is created. Throws when it is not allowed. */
+export const databaseAccess = () => checkDatabaseAccess({ env: process.env, entry: serverEntry(process.argv[1]), execArgv: process.execArgv });
 
 const num = (env, name, fallback) => { const v = Number(env[name]); return Number.isFinite(v) && v > 0 ? v : fallback; };
 const IDLE_IN_TX_MS = 15_000;                                                    // a stuck transaction cannot hold locks forever
@@ -49,6 +53,8 @@ export function dbConfig(prefix = "", env = process.env) {
 }
 
 function makePool(prefix = "") {
+  const access = databaseAccess(); // local PostgreSQL only, except the Render web server and the explicit Neon maintenance commands
+  if (prefix && access.mode === "render") throw new Error("the web server on Render never opens the owner connection (MIGRATE_*).");
   const p = new pg.Pool(dbConfig(prefix));
   // An idle connection can be dropped (database restart, network). The pool replaces it; log only the error code.
   p.on("error", (e) => console.error(`[db] idle connection error (${e.code || "unknown"})`));

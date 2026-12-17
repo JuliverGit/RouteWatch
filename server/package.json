@@ -13,7 +13,9 @@
     "check-route": "node check-route.js",
     "db:migrate": "node migrate.js",
     "db:import": "node import-json.js",
-    "db:check": "node db-check.js"
+    "db:check": "node db-check.js",
+    "db:check:neon": "node --env-file=.env.neon db-check.js",
+    "db:migrate:neon": "node --env-file=.env.neon migrate.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

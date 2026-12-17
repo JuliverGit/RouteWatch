@@ -1,17 +1,17 @@
-// Verifies the database connection and setup.  Usage: npm run db:check
-// Prints where it connected (never the password), the PostgreSQL and schema versions, the privileges of the
-// application account, and the number of rows per table.
+// Verifies the database connection and setup.  Usage: npm run db:check (local PostgreSQL), npm run db:check:neon (server/.env.neon)
+// Prints what kind of database it uses (local / Neon pooled; never a host name or password), the PostgreSQL and schema
+// versions, the privileges of the application account, and the number of rows per table.
 import "./env.js";
-import { query, ping, close, dbConfig } from "./db.js";
-import { dbTarget } from "./db-config.js";
+import { query, ping, close, dbConfig, databaseAccess } from "./db.js";
+import { describeAccess } from "./db-guard.js";
 import { latestVersion } from "./migrate.js";
 
 let ok = true;
 const line = (pass, text) => { if (!pass) ok = false; console.log(`${pass ? "OK  " : "FAIL"} ${text}`); };
 try {
-  const c = dbConfig(), t = dbTarget();
+  const access = databaseAccess(), c = dbConfig(); // refused here (before connecting) unless the target is allowed
   const tls = c.connectionString ? "as set by sslmode in DATABASE_URL, otherwise DB_SSL" : c.ssl ? (c.ssl.rejectUnauthorized ? "verified" : "on, certificate not verified") : "off";
-  console.log(`Connecting to ${t.host}:${t.port}/${t.database ?? "?"} as ${t.user ?? "?"}${t.viaUrl ? " (DATABASE_URL)" : ""}${t.pooled ? ", pooled" : ""} (TLS: ${tls})`);
+  console.log(`Target: ${describeAccess(access)} (TLS: ${tls})`);
   const info = await ping();
   line(true, `connected as "${info.user}", PostgreSQL ${info.version}`);
   line(info.statementTimeout !== "0", `statement timeout for single queries: ${info.statementTimeout}${info.statementTimeout === "0" ? " (none: on a pooled host set it on the role, see README-DATABASE.md)" : ""}`);

@@ -11,7 +11,8 @@ import {
 } from "./auth.js";
 import { ROLES, can, isRole, permissionsFor } from "./permissions.js";
 import { audit, readAudit, flushAudit } from "./audit.js";
-import { ping, close as closeDb } from "./db.js";
+import { ping, close as closeDb, databaseAccess } from "./db.js";
+import { describeAccess } from "./db-guard.js";
 import { latestVersion } from "./migrate.js";
 
 import { STOPS, W, TOTAL, ROUTE_NAME, isReady, SEED_STOPS, configureStops, renameStops } from "./route.js";
@@ -38,8 +39,12 @@ if (CLIENT_ORIGIN_ERROR) { console.error(`[config] cannot start: ${CLIENT_ORIGIN
 console.log(`[origin] browser requests accepted from ${ALLOWED_ORIGIN} (CLIENT_ORIGIN)`);
 
 // ---- Database ----
-// The server will not start against a database it cannot reach or whose tables are missing or out of date.
+// The server will not start against a database it cannot reach or whose tables are missing or out of date, nor against any
+// database other than local PostgreSQL unless it is the Render web service on the Neon pooled connection (db-guard.js).
 try {
+  const access = databaseAccess(); // checked before any connection is opened
+  console.log(`[db] target: ${describeAccess(access)}`);
+  for (const w of access.warnings) console.warn(`[db] ${w}`);
   const info = await ping(), need = latestVersion();
   if (info.schema < need) throw new Error(`the database schema is out of date (version ${info.schema}, needs ${need}). Run: npm run db:migrate`);
   console.log(`[db] connected to PostgreSQL ${info.version} as "${info.user}", schema version ${info.schema}`);

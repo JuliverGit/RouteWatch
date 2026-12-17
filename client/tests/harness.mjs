@@ -120,6 +120,13 @@ export async function withStack(fn) {
   await serverModule("env.js");
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to run with NODE_ENV=production.");
   if (!["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST || "localhost") || process.env.DATABASE_URL) throw new Error("Refusing to run: the smoke tests only run against a local database (DB_HOST).");
+  // The same rules as every server command (db-guard.js), before any connection: the application AND the owner connection
+  // (MIGRATE_*, used for the cleanup and the permissions suite) must be local PostgreSQL; ROUTEWATCH_TARGET=neon is refused.
+  const { checkDatabaseAccess } = await serverModule("db-guard.js");
+  let access;
+  try { access = checkDatabaseAccess({ env: process.env, entry: "", execArgv: process.execArgv }); }
+  catch (e) { throw new Error(`Refusing to run: ${e.message}`); }
+  if (access.mode !== "local") throw new Error("Refusing to run: the smoke tests only run against local PostgreSQL.");
   for (const port of [API_PORT, APP_PORT, DEBUG_PORT]) if (!(await portFree(port))) throw new Error(`Port ${port} is in use. Stop whatever is using it and run the tests again.`);
   const { query, close, createOwnerPool } = await serverModule("db.js");
   const { createUser } = await serverModule("users.js");

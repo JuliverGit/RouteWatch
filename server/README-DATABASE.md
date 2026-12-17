@@ -147,6 +147,8 @@ the DB only constrains the role value), a GPS history table (not required yet), 
 | `the database schema is out of date (version X, needs Y)` | run `npm run db:migrate` |
 | `no owner account is configured for migrations` | set `MIGRATE_DATABASE_URL` (or `MIGRATE_DB_USER`/`MIGRATE_DB_PASSWORD`): in a deployment the app account never changes the schema |
 | `... uses a pooled host (-pooler). Migrations and imports need the DIRECT connection string.` | use the owner role's direct Neon string (no `-pooler`) for `MIGRATE_DATABASE_URL` |
+| `this command uses local PostgreSQL only, but ... points to Neon` | Neon strings are in `server/.env` (or the shell): move them to `server/.env.neon` and use `npm run db:check:neon` / `db:migrate:neon` (section 15) |
+| `ROUTEWATCH_TARGET=neon is accepted only by ...` | only the two `:neon` npm scripts may reach Neon; every other command uses local PostgreSQL |
 | `privileges not granted: ...` after a migration | the reason says which user name is missing, or that both connections use the same account |
 | `[db] no statement timeout outside transactions` | pooled connection without a role default: see section 15 |
 | API returns `503 The service is temporarily unavailable` | database unreachable while running; the technical details are only in the server log, never sent to the browser |
@@ -235,11 +237,30 @@ PgBouncer in transaction mode). RouteWatch uses them like this:
 
 | Variable | Value | Where it is set |
 |---|---|---|
-| `DATABASE_URL` | pooled string of the application role (e.g. `routewatch_app`) | the web host (Render) and your `.env` |
-| `MIGRATE_DATABASE_URL` | **direct** string of the owner role (e.g. `routewatch_owner`) | only your `.env`, where you run `db:migrate` / `db:import`; never on the web host |
+| `DATABASE_URL` | pooled string of the application role (e.g. `routewatch_app`) | the web host (Render) and `server/.env.neon` |
+| `MIGRATE_DATABASE_URL` | **direct** string of the owner role (e.g. `routewatch_owner`) | only `server/.env.neon`; never on the web host |
 | `DB_SSL` | `verify-full` | both |
+| `ROUTEWATCH_TARGET` | `neon` | only `server/.env.neon` |
 
-Paste the strings only into `.env` or the host's secret settings, never into code, chat or screenshots.
+**Never put Neon strings in `server/.env`.** That file is for local development, and every ordinary command refuses any
+database other than local PostgreSQL (`db-guard.js`). Neon is reached only by:
+
+| Command | Does |
+|---|---|
+| `npm run db:check:neon` | read-only check (`db-check.js`) |
+| `npm run db:migrate:neon` | migrations and grants (`migrate.js`, owner account) |
+
+Both run `node --env-file=.env.neon …`; a process started that way never loads `server/.env` as well. They are accepted
+only for those two scripts, only with `ROUTEWATCH_TARGET=neon` from `.env.neon`, and only with the Neon **pooled**
+application string and the Neon **direct** owner string on the same endpoint. `db:import`, the seed scripts,
+`reset-password`, the simulator and the tests have no Neon mode.
+
+On Render the web server accepts only the Neon pooled application string, and recognises Render by the variables Render
+sets itself (`RENDER=true`, `RENDER_SERVICE_TYPE=web`, `RENDER_SERVICE_ID`) together with `NODE_ENV=production`;
+`NODE_ENV=production` alone is not enough. At startup the log says `[db] target: local PostgreSQL` or
+`[db] target: Neon (pooled), Render web service` (never a host name).
+
+Paste the strings only into `.env.neon` or the host's secret settings, never into code, chat or screenshots.
 An `sslmode=` inside a connection string takes precedence over `DB_SSL`.
 
 What the code enforces (`db-config.js`):
@@ -258,4 +279,4 @@ What the code enforces (`db-config.js`):
   ALTER ROLE routewatch_app SET idle_in_transaction_session_timeout = '15s';
   ```
 
-Local development is unchanged: `DB_*` + `MIGRATE_DB_*` against localhost, or a single account if you prefer.
+Local development: `DB_*` + `MIGRATE_DB_*` against localhost in `server/.env` (no `DB_SSL` needed), or a single account if you prefer.
