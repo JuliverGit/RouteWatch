@@ -19,6 +19,8 @@ import { ConductorHome } from "./pages/conductor/ConductorHome.jsx";
 import { LiveMap } from "./pages/map/LiveMap.jsx";
 import { VIEWS } from "./routes/views.js";
 import { AppShell } from "./layouts/AppShell.jsx";
+import { SettingsPage } from "./pages/common/SettingsPage.jsx";
+import { useTheme } from "./theme.js";
 
 // Sign-in, registration, email verification and password recovery live in Auth.jsx (same props as before).
 const Login = (props) => <AuthScreen {...props} />;
@@ -35,6 +37,8 @@ export default function App() {
   const [checking, setChecking] = useState(true);
   const [notice, setNotice] = useState("");
   const isMember = !!user && user.role !== "guest"; // guests are unauthenticated, public-map-only visitors
+  // Light or dark, kept per account in this browser (theme.js): a guest has one shared choice, and while signed out the device's last theme stays.
+  const [theme, setTheme] = useTheme(!user ? undefined : isMember ? user.username : null);
   // Notifications belong to one identity. Reset while rendering (not in an effect), so a frame with the previous user's content is never painted.
   // Clearing the toast also cancels its dismissal timer (the cleanup of the toast effect below).
   // `epoch` numbers each identity on screen, so a response can be tied to the one that asked for it, even when the same user signs in again.
@@ -218,6 +222,7 @@ export default function App() {
     : current.id === "routes" ? <RoutesPage onUnauthorized={expire} />
     : current.id === "stops" ? <StopsPage onUnauthorized={expire} />
     : current.id === "users" ? <UsersPage me={user} onUnauthorized={expire} />
+    : current.id === "settings" ? <SettingsPage theme={theme} onTheme={setTheme} guest={!isMember} />
     : <AuditPage onUnauthorized={expire} />;
   return (
     <AppShell user={user} isMember={isMember} nav={nav} view={view} setView={setView} current={current} notif={notif} toast={toast} setToast={setToast} logout={logout}>

@@ -1,19 +1,20 @@
-import { Bus, LogOut, Bell } from "lucide-react";
+import { Bus, LogOut, Bell, Settings } from "lucide-react";
 import { initials } from "../utils/format.js";
 import { ROLE_LABEL } from "../utils/roles.js";
 
 // The page frame: side menu, top bar, notification bell and toast. It holds no state; App passes what it shows and the
 // setters its buttons call. `children` is the current page (App keys it by the session epoch).
 export function AppShell({ user, isMember, nav, view, setView, current, notif, toast, setToast, logout, children }) {
+  const menu = nav.filter((v) => v.inMenu !== false); // Settings is reached from the gear button in the top bar
   return (
     <div className="shell">
       <nav className="rail" aria-label="Main">
         <div className="brand"><span className="brand__mark"><Bus size={20} aria-hidden /></span>RouteWatch</div>
         <div className="rail__links">
-          {[...new Set(nav.map((v) => v.group))].map((g) => (
+          {[...new Set(menu.map((v) => v.group))].map((g) => (
             <div className="rail__group" key={g} role="group" aria-label={g}>
               <span className="rail__heading" aria-hidden>{g}</span>
-              {nav.filter((v) => v.group === g).map(({ id, label, Icon }) => (
+              {menu.filter((v) => v.group === g).map(({ id, label, Icon }) => (
                 <button key={id} className="rail__link" aria-current={view === id ? "page" : undefined} onClick={() => setView(id)} aria-label={label} title={label}><Icon size={18} aria-hidden /><span className="rail__text">{label}</span></button>))}
             </div>))}
         </div>
@@ -23,6 +24,7 @@ export function AppShell({ user, isMember, nav, view, setView, current, notif, t
       <main className="main">
         <header className="topbar"><h1>{current.label}</h1>
           <span className="topbar__end"><span className="muted">Villanueva – CDO route</span>
+            <button className="settings-btn" onClick={() => setView("settings")} aria-label="Settings" title="Settings" aria-current={view === "settings" ? "page" : undefined}><Settings size={18} aria-hidden /></button>
             {isMember && (
               <button className="bell" onClick={() => setView("notifications")} aria-label={notif.unread > 0 ? `Notifications, ${notif.unread} unread` : "Notifications, none unread"} title="Notifications">
                 <Bell size={18} aria-hidden />{notif.unread > 0 && <span className="bell__count" aria-hidden>{notif.unread > 99 ? "99+" : notif.unread}</span>}

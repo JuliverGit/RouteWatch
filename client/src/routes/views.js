@@ -1,4 +1,4 @@
-import { Bus, Map as MapIcon, LayoutDashboard, Bell, MapPin, Users, ScrollText, Route as RouteIcon, Ticket, Megaphone } from "lucide-react";
+import { Bus, Map as MapIcon, LayoutDashboard, Bell, MapPin, Users, ScrollText, Route as RouteIcon, Ticket, Megaphone, Settings } from "lucide-react";
 
 // Display names only. What a user may actually do is decided by the server;
 // the permission list it returns is used here just to show the right menu items.
@@ -13,4 +13,6 @@ export const VIEWS = [
   { id: "stops", label: "Bus stops", Icon: MapPin, permission: "stops:read", group: "Fleet" },
   { id: "users", label: "Users", Icon: Users, permission: "users:read", group: "Administration" },
   { id: "audit", label: "Audit log", Icon: ScrollText, permission: "audit:read", group: "Administration" },
+  // Personal settings for everyone (guests too). Opened from the gear button in the top bar, not listed in the main menu.
+  { id: "settings", label: "Settings", Icon: Settings, permission: null, group: "Account", inMenu: false },
 ];

@@ -10,7 +10,9 @@ import { State } from "../../components/ui/State.jsx";
 import { AlertCard } from "../../components/alerts/AlertCard.jsx";
 import { useActiveAlerts } from "../../hooks/useActiveAlerts.js";
 import { Bus, Bell, MapPin, Clock, Radio, Route as RouteIcon, Megaphone, LocateFixed } from "lucide-react";
-import { busIcon, meIcon, sourceLabel, direction, nextStopOf } from "./mapHelpers.js";
+import { meIcon, sourceLabel, direction, nextStopOf } from "./mapHelpers.js";
+import { BusMarker } from "./BusMarker.jsx";
+import { makeTrack } from "./routeTrack.js";
 import { Fit, FlyTo, FocusBus } from "./MapFocus.jsx";
 import { usePassengerLocation, LOCATION_CONSENT } from "./usePassengerLocation.js";
 
@@ -41,6 +43,8 @@ export function LiveMap({ canFleet, isConductor = false, isPassenger = false, fo
   }, []);
   // The server calculates the road route (OSRM). While it is still loading, or could not be loaded, keep asking.
   const routeStatus = route?.status;
+  // The road line prepared for moving the bus icons along it (null until the road route is ready).
+  const track = useMemo(() => (routeStatus === "ready" ? makeTrack(route.path) : null), [routeStatus, route?.path]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!routeStatus || routeStatus === "ready") return;
     const t = setInterval(loadRoute, routeStatus === "loading" ? 2000 : 10000);
@@ -309,8 +313,8 @@ export function LiveMap({ canFleet, isConductor = false, isPassenger = false, fo
       <div className="map-wrap">
         <MapContainer center={[8.53, 124.7]} zoom={11} className="map" scrollWheelZoom>
           <TileLayer attribution="© OpenStreetMap contributors · Routing: OSRM" url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
-          {roadRoute && <Polyline positions={route.path} pathOptions={{ color: "#0b5cab", weight: 4, opacity: 0.85 }} />}
-          {selLine && <Polyline positions={selLine.path} pathOptions={straightShown ? { color: "#b45309", weight: 3, opacity: 0.9, dashArray: "8 8" } : { color: "#b45309", weight: 5, opacity: 0.85 }} />}
+          {roadRoute && <Polyline positions={route.path} className="rw-route" pathOptions={{ color: "#0b5cab", weight: 4, opacity: 0.85 }} />}
+          {selLine && <Polyline positions={selLine.path} className="rw-sel" pathOptions={straightShown ? { color: "#b45309", weight: 3, opacity: 0.9, dashArray: "8 8" } : { color: "#b45309", weight: 5, opacity: 0.85 }} />}
           {selRoute && selRoute.stops.length > 0 && <Fit key={selRoute.routeId} points={selRoute.stops.map((x) => [x.lat, x.lng])} />}
           {mine && <FlyTo pos={mine.pos} token={Math.max(myBusFocus, 0) + localFocus} />}
           {focus && <FlyTo pos={focusPos} token={focus.token} />}
@@ -325,7 +329,7 @@ export function LiveMap({ canFleet, isConductor = false, isPassenger = false, fo
             </>)}
           {route.stops.map((s, i) => selOrder.has(s.id)
             ? (<Marker key={s.id ?? s.name} position={s.p} icon={numIcon(selOrder.get(s.id))} title={s.name}><Tooltip>{s.name}</Tooltip>{stopPopup(s.id, s.name, <div>Next arrival: {fmt(eta(i))}</div>)}</Marker>)
-            : (<CircleMarker key={s.id ?? s.name} center={s.p} radius={7} pathOptions={{ color: "#0b5cab", weight: 2, fillColor: "#fff", fillOpacity: 1 }}><Tooltip>{s.name}</Tooltip>{stopPopup(s.id, s.name, <div>Next arrival: {fmt(eta(i))}</div>)}</CircleMarker>))}
+            : (<CircleMarker key={s.id ?? s.name} center={s.p} radius={7} className="rw-route" pathOptions={{ color: "#0b5cab", weight: 2, fillColor: "#fff", fillOpacity: 1 }}><Tooltip>{s.name}</Tooltip>{stopPopup(s.id, s.name, <div>Next arrival: {fmt(eta(i))}</div>)}</CircleMarker>))}
           {(net?.stops ?? []).filter((x) => !trackedIds.has(x.stopId)).map((x) => selOrder.has(x.stopId)
             ? (<Marker key={x.stopId} position={[x.lat, x.lng]} icon={numIcon(selOrder.get(x.stopId))} title={x.name}><Tooltip>{x.name}</Tooltip>{stopPopup(x.stopId, x.name)}</Marker>)
             : (<CircleMarker key={x.stopId} center={[x.lat, x.lng]} radius={6} pathOptions={{ color: "#475569", weight: 2, fillColor: "#fff", fillOpacity: 1 }}><Tooltip>{x.name}</Tooltip>{stopPopup(x.stopId, x.name)}</CircleMarker>))}
@@ -335,8 +339,8 @@ export function LiveMap({ canFleet, isConductor = false, isPassenger = false, fo
             const isSel = isPassenger && b.id === picked.id;
             const o = b.occupancy;
             return (
-              <Marker key={b.id} position={b.pos} zIndexOffset={isMine ? 1000 : isSel ? 900 : 0} icon={busIcon(b.id, b.status, isMine, isSel)} title={`${isMine ? "My bus: " : ""}${b.name}, ${TRACK[b.status]?.label ?? b.status}`}
-                ref={(m) => { if (m) markers.current.set(b.id, m); else markers.current.delete(b.id); }}>
+              <BusMarker key={b.id} bus={b} track={track} status={b.status} mine={isMine} selected={isSel} zIndexOffset={isMine ? 1000 : isSel ? 900 : 0} title={`${isMine ? "My bus: " : ""}${b.name}, ${TRACK[b.status]?.label ?? b.status}`}
+                markerRef={(m) => { if (m) markers.current.set(b.id, m); else markers.current.delete(b.id); }}>
                 <Popup>
                   <div className="bus-popup">
                     <strong>{b.name}</strong>{isMine && <> <span className="tag-mine">MY BUS</span></>}
@@ -363,7 +367,7 @@ export function LiveMap({ canFleet, isConductor = false, isPassenger = false, fo
                     {b.status === "stale" && <div className="muted">Showing the last known position.</div>}
                   </div>
                 </Popup>
-              </Marker>);
+              </BusMarker>);
           })}
         </MapContainer>
         {(!online || !roadRoute || straightShown) && (
