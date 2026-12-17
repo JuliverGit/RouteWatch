@@ -17,9 +17,9 @@ try {
   line(info.statementTimeout !== "0", `statement timeout for single queries: ${info.statementTimeout}${info.statementTimeout === "0" ? " (none: on a pooled host set it on the role, see README-DATABASE.md)" : ""}`);
   line(info.schema === latestVersion(), `schema version ${info.schema} (this server needs ${latestVersion()})${info.schema < latestVersion() ? " - run: npm run db:migrate" : ""}`);
   const p = (await query(
-    `SELECT has_table_privilege('audit_logs', 'INSERT') AS ins, has_table_privilege('audit_logs', 'UPDATE') AS upd, has_table_privilege('audit_logs', 'DELETE') AS del,
+    `SELECT has_table_privilege('audit_logs', 'INSERT') AS ins, has_table_privilege('audit_logs', 'UPDATE') AS upd, has_table_privilege('audit_logs', 'DELETE') AS del, has_table_privilege('audit_logs', 'TRUNCATE') AS trunc,
             has_table_privilege('users', 'DELETE') AS udel, (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) AS super`)).rows[0];
-  line(p.ins && !p.upd && !p.del, `audit_logs is append-only for this account (insert ${p.ins}, update ${p.upd}, delete ${p.del})`);
+  line(p.ins && !p.upd && !p.del && !p.trunc, `audit_logs is append-only for this account (insert ${p.ins}, update ${p.upd}, delete ${p.del}, truncate ${p.trunc})`);
   line(!p.super, `account is not a superuser${p.super ? " (use a least-privilege account in deployment)" : ""}`);
   for (const t of ["users", "sessions", "buses", "tracking_devices", "stops", "routes", "route_stops", "bus_route_assignments", "conductor_assignments", "service_alerts", "notifications", "pending_registrations", "password_reset_codes", "audit_logs"])
     console.log(`     ${t.padEnd(22)} ${(await query(`SELECT count(*) AS n FROM ${t}`)).rows[0].n} row(s)`);

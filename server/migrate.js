@@ -21,18 +21,39 @@ const LOCK = 727_001; // advisory lock id: two people running the migration at o
 
 const tableExists = async (client, name) => (await client.query("SELECT to_regclass($1) IS NOT NULL AS ok", [`public.${name}`])).rows[0].ok;
 
+/** Exactly what the web server's account may do, table by table. Nothing else is granted: no TRUNCATE anywhere, and no
+ *  sequence rights (every id column is GENERATED ALWAYS AS IDENTITY, which needs none). */
+export const APP_GRANTS = [
+  { privileges: "SELECT, INSERT, UPDATE", tables: ["users", "buses", "tracking_devices", "stops", "routes"] },
+  { privileges: "SELECT, INSERT, UPDATE, DELETE", tables: ["sessions", "route_stops", "bus_route_assignments", "conductor_assignments"] },
+  { privileges: "SELECT, INSERT, UPDATE", tables: ["service_alerts"] },     // alerts are never deleted: they end as 'resolved'
+  { privileges: "SELECT, INSERT", tables: ["notifications"] },
+  { privileges: "UPDATE (read_at)", tables: ["notifications"] },            // the only column the web server may change
+  { privileges: "SELECT, INSERT", tables: ["audit_logs"] },                 // append-only: no UPDATE, DELETE or TRUNCATE
+  { privileges: "SELECT, INSERT, UPDATE, DELETE", tables: ["pending_registrations", "password_reset_codes"], since: "pending_registrations" }, // migration 004
+  { privileges: "SELECT", tables: ["schema_migrations"] },
+];
+
+/**
+ * Sets the application account's rights to exactly APP_GRANTS. Call it inside a transaction (migrate() does), so the
+ * server never sees a moment without its rights. It first revokes everything the app holds on the tables and sequences
+ * this owner owns (that also removes extra rights from earlier grants or from ALTER DEFAULT PRIVILEGES), and CREATE on
+ * the schema, then grants the list. It cannot remove rights granted by another role or inherited from a group the app
+ * belongs to (such as Neon's neon_superuser): npm run db:check reports those.
+ */
 export async function grantApp(client, appRole) {
   const q = pg.escapeIdentifier(appRole);
+  const owned = async (sql) => (await client.query(sql)).rows.map((r) => `public.${pg.escapeIdentifier(r.name)}`);
+  const tables = await owned("SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public' AND tableowner = current_user");
+  const sequences = await owned("SELECT sequencename AS name FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner = current_user");
+  if (tables.length) await client.query(`REVOKE ALL ON TABLE ${tables.join(", ")} FROM ${q}`);   // column rights go with them
+  if (sequences.length) await client.query(`REVOKE ALL ON SEQUENCE ${sequences.join(", ")} FROM ${q}`);
+  await client.query(`REVOKE CREATE ON SCHEMA public FROM ${q}`);
   await client.query(`GRANT USAGE ON SCHEMA public TO ${q}`);
-  await client.query(`GRANT SELECT, INSERT, UPDATE ON users, buses, tracking_devices, stops, routes TO ${q}`);
-  await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON sessions, route_stops, bus_route_assignments, conductor_assignments TO ${q}`);
-  await client.query(`GRANT SELECT, INSERT, UPDATE ON service_alerts TO ${q}`);   // alerts are never deleted: they end as 'resolved'
-  await client.query(`GRANT SELECT, INSERT ON notifications TO ${q}`);
-  await client.query(`GRANT UPDATE (read_at) ON notifications TO ${q}`);          // the only column the web server may change
-  await client.query(`GRANT SELECT, INSERT ON audit_logs TO ${q}`);   // append-only: no UPDATE, no DELETE
-  if (await tableExists(client, "pending_registrations")) // migration 004: unfinished sign-ups and password reset codes (short-lived, removed when used or expired)
-    await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON pending_registrations, password_reset_codes TO ${q}`);
-  await client.query(`GRANT SELECT ON schema_migrations TO ${q}`);
+  for (const g of APP_GRANTS) {
+    if (g.since && !(await tableExists(client, g.since))) continue;
+    await client.query(`GRANT ${g.privileges} ON ${g.tables.join(", ")} TO ${q}`);
+  }
 }
 
 /** The highest migration number shipped with this version of the server (the server refuses to start on an older schema). */
@@ -69,7 +90,12 @@ export async function migrate({ log = console.log } = {}) {
       applied++; log(`applied ${file}`);
     }
     if (!applied) log("schema is up to date");
-    if (plan.grant) { await grantApp(client, plan.app); log(`granted the application account "${plan.app}" its limited privileges`); }
+    if (plan.grant) {
+      await client.query("BEGIN");
+      try { await grantApp(client, plan.app); await client.query("COMMIT"); }
+      catch (e) { await client.query("ROLLBACK").catch(() => {}); throw e; }
+      log(`granted the application account "${plan.app}" exactly its limited privileges (earlier extra rights from this owner removed)`);
+    }
     else log(`privileges not granted: ${plan.reason}`);
     return { applied, latest: files.length ? Number(files.at(-1).slice(0, 3)) : 0 };
   } finally {

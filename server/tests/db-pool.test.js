@@ -8,7 +8,12 @@ const queries = [];
 let connects = 0;
 pg.Pool.prototype.connect = async function () {
   connects++;
-  return { query: async (text, params) => { queries.push({ text, params }); return { rows: [] }; }, release() {} };
+  return { query: async (text, params) => {
+    queries.push({ text, params });
+    if (/to_regclass/.test(text)) return { rows: [{ ok: true }] };
+    if (/FROM pg_tables/.test(text)) return { rows: [{ name: "audit_logs" }, { name: "users" }] };
+    return { rows: [] };
+  }, release() {} };
 };
 process.env.DB_SSL = "off";
 for (const k of ["DATABASE_URL", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "MIGRATE_DB_USER", "MIGRATE_DB_PASSWORD", "MIGRATE_DB_HOST", "MIGRATE_DB_PORT", "MIGRATE_DATABASE_URL", "NODE_ENV"]) process.env[k] = "";
@@ -58,4 +63,19 @@ test("migrate refuses two connections that name different databases, before conn
   const before = connects;
   await assert.rejects(migrate({ log() {} }), /different databases/);
   assert.equal(connects, before);
+});
+
+test("migrate sets the application's rights inside one transaction, revoking before granting", async () => {
+  process.env.DATABASE_URL = "postgres://app:pw@db.example.invalid/routewatch";
+  process.env.MIGRATE_DATABASE_URL = "postgres://owner:pw@db.example.invalid/routewatch";
+  queries.length = 0;
+  const logs = [];
+  await migrate({ log: (m) => logs.push(m) });
+  const t = queries.map((q) => q.text);
+  const lastCommit = t.lastIndexOf("COMMIT"), begin = t.lastIndexOf("BEGIN");
+  const first = t.findIndex((x) => x.startsWith("REVOKE ")), audit = t.indexOf('GRANT SELECT, INSERT ON audit_logs TO "app"');
+  assert.ok(begin < first && first < audit && audit < lastCommit, "BEGIN, REVOKE ..., GRANT ..., COMMIT");
+  assert.equal(t[first], 'REVOKE ALL ON TABLE public."audit_logs", public."users" FROM "app"');
+  assert.ok(!t.some((x) => /^GRANT .*(UPDATE|DELETE|TRUNCATE).* ON audit_logs/.test(x)));
+  assert.match(logs.at(-1), /granted the application account "app" exactly its limited privileges/);
 });

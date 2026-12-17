@@ -8,9 +8,10 @@ import { lateResponseSuite } from "./late-response.suite.mjs";
 import { sessionIdleSuite } from "./session-idle.suite.mjs";
 import { staleDataSuite } from "./stale-data.suite.mjs";
 import { crossTabSuite } from "./cross-tab.suite.mjs";
+import { permissionsSuite } from "./permissions.suite.mjs";
 import { deploySuite } from "./deploy.suite.mjs";
 
-const SUITES = { roles: rolesSuite, "session-idle": sessionIdleSuite, "map-focus": mapFocusSuite, "notification-session": notificationSessionSuite, "late-response": lateResponseSuite, "stale-data": staleDataSuite, "cross-tab": crossTabSuite, deploy: deploySuite }; // deploy runs last: it rotates the demo simulator tokens (and repairs them)
+const SUITES = { roles: rolesSuite, "session-idle": sessionIdleSuite, "map-focus": mapFocusSuite, "notification-session": notificationSessionSuite, "late-response": lateResponseSuite, "stale-data": staleDataSuite, "cross-tab": crossTabSuite, permissions: permissionsSuite, deploy: deploySuite }; // deploy runs last: it rotates the demo simulator tokens (and repairs them)
 const filter = process.argv[2];
 const chosen = Object.entries(SUITES).filter(([name]) => !filter || name.includes(filter));
 if (!chosen.length) { console.error(`No suite matches "${filter}". Suites: ${Object.keys(SUITES).join(", ")}`); process.exit(2); }
