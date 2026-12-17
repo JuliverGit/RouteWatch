@@ -22,6 +22,7 @@ import { fork } from "node:child_process";
 import { deviceForBus, setSimulation, restoreSimulatorTokens } from "./devices.js";
 import { trustProxySetting, simulatorMode } from "./runtime-config.js";
 import { HEALTH_PATH, health } from "./health.js";
+import { createShutdown, shutdownTimeoutMs, closeSocketServer } from "./shutdown.js";
 import { createAlert, updateAlert, publishAlert, resolveAlert, listActive, listManage, listNotifications, markRead, markAllRead, CATEGORIES, SEVERITIES, AUDIENCES, canManage } from "./alerts.js";
 import { listBuses, getBus, createBus, updateBus, STATUSES } from "./buses.js";
 import { ACTIONS, occupancyView, assignedBus, listConductors, assignConductor, changeCount } from "./occupancy.js";
@@ -730,7 +731,7 @@ app.use((err, req, res, next) => {
 // Every 2 seconds: re-check how fresh each position is, tell the viewers, and log lost/restored connections.
 // Revalidating the staff room here means an expired session or changed role stops receiving operational data.
 let ticking = false; // a slow database must not pile up overlapping rounds
-setInterval(async () => {
+const tickTimer = setInterval(async () => {
   if (ticking) return;
   ticking = true;
   try {
@@ -797,13 +798,15 @@ server.listen(PORT, () => {
   countUsers().then((n) => { if (n === 0) console.warn("No user accounts yet. Create one with: npm run seed-user -- <username> admin"); }).catch(() => {});
 });
 
-// Orderly stop (Ctrl+C or a service manager): finish writing audit entries, then close the database connections.
-let stopping = false;
-for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, async () => {
-  if (stopping) return;
-  stopping = true;
-  console.log(`[server] ${sig}: shutting down`);
-  io.close(); server.close();
-  try { await flushAudit(); await closeDb(); } catch { /* exiting anyway */ }
-  process.exit(0);
+// Orderly stop (Ctrl+C, or SIGTERM from a service manager such as Render), once, within SHUTDOWN_TIMEOUT_SECONDS (shutdown.js).
+// The order matters: requests already running finish before their audit entries are flushed and the database pool is closed.
+const shutdown = createShutdown({
+  timeoutMs: shutdownTimeoutMs(process.env.SHUTDOWN_TIMEOUT_SECONDS),
+  steps: [
+    ["stopping the live update loop", async () => { clearInterval(tickTimer); while (ticking) await new Promise((r) => setTimeout(r, 50)); }],
+    ["closing Socket.IO and HTTP (requests in progress finish first)", () => closeSocketServer(io, server)],
+    ["writing pending audit entries", () => flushAudit()],
+    ["closing the database pool", () => closeDb()],
+  ],
 });
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { shutdown(sig); });
