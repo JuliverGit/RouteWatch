@@ -3,12 +3,17 @@ import crypto from "node:crypto";
 import { query } from "./db.js";
 import { can, isRole } from "./permissions.js";
 import { audit } from "./audit.js";
+import { clientOriginSetting } from "./runtime-config.js";
 
 const COOKIE = "rw_session";
 const SESSION_MS = Number(process.env.SESSION_MINUTES || 120) * 60_000; // absolute lifetime, not extended by activity
 const IDLE_S = Number(process.env.SESSION_IDLE_MINUTES || 30) * 60;      // ...and a session with no user activity for this long ends too
 export const IS_PROD = process.env.NODE_ENV === "production";
-export const ALLOWED_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+// The one origin browsers may send requests from (CORS, csrfGuard, Socket.IO). In production it is validated and normalized
+// (runtime-config.js); index.js refuses to start when CLIENT_ORIGIN_ERROR is set. Outside production: unchanged.
+const ORIGIN = clientOriginSetting(process.env);
+export const ALLOWED_ORIGIN = ORIGIN.origin ?? null;
+export const CLIENT_ORIGIN_ERROR = ORIGIN.error ?? null;
 
 // ---- Server-side sessions (PostgreSQL, table "sessions": they survive a server restart) ----
 // The browser holds a random token; only its SHA-256 hash is stored.

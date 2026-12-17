@@ -6,7 +6,7 @@ import { Server } from "socket.io";
 import { verifyCredentials, countUsers, findUser, findUserByLogin, listUsers, updateUser, USERNAME_RE, EMAIL_MAX } from "./users.js";
 import { registerAuthRoutes } from "./auth-routes.js";
 import {
-  ALLOWED_ORIGIN, attachUser, touchSession, requireAuth, requirePermission, forbid, csrfGuard, securityHeaders,
+  ALLOWED_ORIGIN, CLIENT_ORIGIN_ERROR, attachUser, touchSession, requireAuth, requirePermission, forbid, csrfGuard, securityHeaders,
   createSession, destroySession, destroyUserSessions, setSessionCookie, clearSessionCookie, createLimiter, loadUser,
 } from "./auth.js";
 import { ROLES, can, isRole, permissionsFor } from "./permissions.js";
@@ -31,6 +31,11 @@ import {
   TRACKED_ROUTE_ID, ID_PATTERN, STOP_STATUSES, ROUTE_STATUSES, listStops, listRoutes, getRoute, publicNetwork, trackedSpec, assignmentMap,
   createStop, updateStop, createRoute, updateRoute, addRouteStop, removeRouteStop, reorderRouteStops, assignBus, bootstrapNetwork,
 } from "./network.js";
+
+// ---- Browser origin ----
+// In production CLIENT_ORIGIN must be the exact https address of the web app (runtime-config.js). Checked before anything else.
+if (CLIENT_ORIGIN_ERROR) { console.error(`[config] cannot start: ${CLIENT_ORIGIN_ERROR}`); process.exit(1); }
+console.log(`[origin] browser requests accepted from ${ALLOWED_ORIGIN} (CLIENT_ORIGIN)`);
 
 // ---- Database ----
 // The server will not start against a database it cannot reach or whose tables are missing or out of date.

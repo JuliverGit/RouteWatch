@@ -12,15 +12,18 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { io as ioClient } from "socket.io-client";
-import { api, check, section, sleep, SERVER_DIR, APP } from "./harness.mjs";
+import { api, check, section, sleep, SERVER_DIR } from "./harness.mjs";
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const serverModule = (f) => import(pathToFileURL(path.join(SERVER_DIR, f)).href);
 const P1 = 5096, P2 = 5097;
+// Production servers need an https, non-local CLIENT_ORIGIN (runtime-config.js). These tests send no Origin header (like a
+// device or the platform), so the value only has to be valid; .example never resolves.
+const PROD_ORIGIN = "https://routewatch.example";
 
 /** Starts `node index.js` in production mode with extra settings. Resolves when it answers, or when it exits. */
 async function startApi(port, env, tmp) {
-  const full = { ...process.env, NODE_ENV: "production", PORT: String(port), CLIENT_ORIGIN: APP, MAIL_TRANSPORT: "",
+  const full = { ...process.env, NODE_ENV: "production", PORT: String(port), CLIENT_ORIGIN: PROD_ORIGIN, MAIL_TRANSPORT: "",
     GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "", GOOGLE_REDIRECT_URI: "", ROUTE_CACHE_FILE: path.join(tmp, "route-cache.json"), ...env };
   for (const [k, v] of Object.entries(full)) if (v === undefined) delete full[k];
   const proc = spawn(process.execPath, ["index.js"], { cwd: SERVER_DIR, env: full, stdio: ["ignore", "pipe", "pipe"] });
@@ -71,7 +74,17 @@ export async function deploySuite({ accounts, query }) {
     await Promise.race([bad.exited, sleep(15000)]);
     check("TRUST_PROXY_HOPS=true is refused: the server does not start", bad.exitCode() === 1 && /TRUST_PROXY_HOPS must be a whole number/.test(bad.log()), `exit ${bad.exitCode()}`);
 
-    const p1 = await start(P1, { TRUST_PROXY_HOPS: "1" }, tmp);
+    for (const [label, value, why] of [["missing", "", /CLIENT_ORIGIN is not set/], ["localhost", "http://localhost:5175", /CLIENT_ORIGIN must use https/],
+      ["https localhost", "https://localhost:5175", /CLIENT_ORIGIN must not be localhost or a loopback address/]]) {
+      const o = await startApi(P2, { CLIENT_ORIGIN: value }, tmp); // "" (not undefined) so server/.env cannot fill it in
+      await Promise.race([o.exited, sleep(15000)]);
+      const shown = value && o.log().includes(value);
+      check(`CLIENT_ORIGIN ${label} is refused in production: the server does not start`, o.exitCode() === 1 && why.test(o.log()) && !shown && !/\[db\] connected/.test(o.log()),
+        `exit ${o.exitCode()}, value shown in log: ${shown}`);
+    }
+
+    const p1 = await start(P1, { TRUST_PROXY_HOPS: "1", CLIENT_ORIGIN: "HTTPS://RouteWatch.example/" }, tmp);
+    check("CLIENT_ORIGIN is normalized at startup to the browser form", p1.log().includes("[origin] browser requests accepted from https://routewatch.example (CLIENT_ORIGIN)"));
     check("TRUST_PROXY_HOPS=1: server starts and says so", /trusting 1 proxy hop/.test(p1.log()));
     // Render appends the real client address; a client can only add entries to the LEFT of it.
     const statuses = [];
