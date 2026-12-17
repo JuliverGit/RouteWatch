@@ -36,6 +36,7 @@ try {
   const info = await ping(), need = latestVersion();
   if (info.schema < need) throw new Error(`the database schema is out of date (version ${info.schema}, needs ${need}). Run: npm run db:migrate`);
   console.log(`[db] connected to PostgreSQL ${info.version} as "${info.user}", schema version ${info.schema}`);
+  if (info.statementTimeout === "0") console.warn("[db] no statement timeout outside transactions: on a pooled host set it on the application role (see README-DATABASE.md)");
 } catch (e) {
   console.error(`[db] cannot start: ${e.message}`);
   process.exit(1);

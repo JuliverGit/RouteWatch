@@ -4,14 +4,17 @@
 //
 // Accounts: set MIGRATE_DB_USER / MIGRATE_DB_PASSWORD to an account that may create tables (the owner). The server
 // itself then runs as DB_USER, a least-privilege account that is granted only what it needs (see grantApp below).
-// If MIGRATE_* is not set, DB_USER does both jobs (fine for a local demo, not recommended for deployment).
+// If MIGRATE_* is not set, DB_USER does both jobs (local development only: refused for NODE_ENV=production or a
+// Neon/pooled application host). The owner connection must be DIRECT, never a pooled (-pooler) host, because the
+// advisory lock below is held for the whole session. See db-config.js.
 import "./env.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { createOwnerPool, dbConfig } from "./db.js";
+import { createOwnerPool } from "./db.js";
+import { checkOwner, dbTarget, grantDecision } from "./db-config.js";
 
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "migrations");
 const LOCK = 727_001; // advisory lock id: two people running the migration at once cannot clash
@@ -36,6 +39,10 @@ export async function grantApp(client, appRole) {
 export const latestVersion = () => Math.max(0, ...fs.readdirSync(DIR).filter((f) => /^\d{3}_.+\.sql$/.test(f)).map((f) => Number(f.slice(0, 3))));
 
 export async function migrate({ log = console.log } = {}) {
+  // Decide everything before connecting: a pooled owner host, a missing owner account in a deployment, or two
+  // connections that name different databases stop here, before any change is made.
+  const plan = grantDecision(dbTarget(checkOwner()), dbTarget(""));
+  if (plan.error) throw new Error(plan.error);
   const pool = createOwnerPool();
   const client = await pool.connect();
   try {
@@ -62,9 +69,8 @@ export async function migrate({ log = console.log } = {}) {
       applied++; log(`applied ${file}`);
     }
     if (!applied) log("schema is up to date");
-    const owner = dbConfig(process.env.MIGRATE_DB_USER || process.env.MIGRATE_DATABASE_URL ? "MIGRATE_" : "").user;
-    const app = dbConfig().user;
-    if (app && owner && app !== owner) { await grantApp(client, app); log(`granted the application account "${app}" its limited privileges`); }
+    if (plan.grant) { await grantApp(client, plan.app); log(`granted the application account "${plan.app}" its limited privileges`); }
+    else log(`privileges not granted: ${plan.reason}`);
     return { applied, latest: files.length ? Number(files.at(-1).slice(0, 3)) : 0 };
   } finally {
     try { await client.query("SELECT pg_advisory_unlock($1)", [LOCK]); } catch { /* ignore */ }

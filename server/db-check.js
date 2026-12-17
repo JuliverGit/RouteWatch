@@ -3,15 +3,18 @@
 // application account, and the number of rows per table.
 import "./env.js";
 import { query, ping, close, dbConfig } from "./db.js";
+import { dbTarget } from "./db-config.js";
 import { latestVersion } from "./migrate.js";
 
 let ok = true;
 const line = (pass, text) => { if (!pass) ok = false; console.log(`${pass ? "OK  " : "FAIL"} ${text}`); };
 try {
-  const c = dbConfig();
-  console.log(`Connecting to ${c.connectionString ? "DATABASE_URL" : `${c.host}:${c.port}/${c.database} as ${c.user}`} (TLS: ${c.ssl ? (c.ssl.rejectUnauthorized ? "verified" : "on, certificate not verified") : "off"})`);
+  const c = dbConfig(), t = dbTarget();
+  const tls = c.connectionString ? "as set by sslmode in DATABASE_URL, otherwise DB_SSL" : c.ssl ? (c.ssl.rejectUnauthorized ? "verified" : "on, certificate not verified") : "off";
+  console.log(`Connecting to ${t.host}:${t.port}/${t.database ?? "?"} as ${t.user ?? "?"}${t.viaUrl ? " (DATABASE_URL)" : ""}${t.pooled ? ", pooled" : ""} (TLS: ${tls})`);
   const info = await ping();
   line(true, `connected as "${info.user}", PostgreSQL ${info.version}`);
+  line(info.statementTimeout !== "0", `statement timeout for single queries: ${info.statementTimeout}${info.statementTimeout === "0" ? " (none: on a pooled host set it on the role, see README-DATABASE.md)" : ""}`);
   line(info.schema === latestVersion(), `schema version ${info.schema} (this server needs ${latestVersion()})${info.schema < latestVersion() ? " - run: npm run db:migrate" : ""}`);
   const p = (await query(
     `SELECT has_table_privilege('audit_logs', 'INSERT') AS ins, has_table_privilege('audit_logs', 'UPDATE') AS upd, has_table_privilege('audit_logs', 'DELETE') AS del,

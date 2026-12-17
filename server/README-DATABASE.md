@@ -145,6 +145,10 @@ the DB only constrains the role value), a GPS history table (not required yet), 
 |---|---|
 | `[db] cannot start: ...` at startup | PostgreSQL not running, wrong host/port/user/password, or TLS mismatch (`DB_SSL`); the server exits |
 | `the database schema is out of date (version X, needs Y)` | run `npm run db:migrate` |
+| `no owner account is configured for migrations` | set `MIGRATE_DATABASE_URL` (or `MIGRATE_DB_USER`/`MIGRATE_DB_PASSWORD`): in a deployment the app account never changes the schema |
+| `... uses a pooled host (-pooler). Migrations and imports need the DIRECT connection string.` | use the owner role's direct Neon string (no `-pooler`) for `MIGRATE_DATABASE_URL` |
+| `privileges not granted: ...` after a migration | the reason says which user name is missing, or that both connections use the same account |
+| `[db] no statement timeout outside transactions` | pooled connection without a role default: see section 15 |
 | API returns `503 The service is temporarily unavailable` | database unreachable while running; the technical details are only in the server log, never sent to the browser |
 
 ## 12. Passenger occupancy and the conductor role (migration 002)
@@ -223,3 +227,35 @@ have a password or a Google identity.
 **Settings** (`server/.env`, see `.env.example`): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`; email delivery
 `MAIL_TRANSPORT=smtp` + `SMTP_*` + `MAIL_FROM` (needs `npm install --save-exact nodemailer@10.3.1`). Without SMTP, development uses
 `dev-outbox`: messages are written to `server/data/dev-outbox/` instead of being sent (never in production).
+
+## 15. Hosted on Neon (direct owner connection, pooled application connection)
+
+Neon gives each role two connection strings: a **direct** one and a **pooled** one (its host contains `-pooler`;
+PgBouncer in transaction mode). RouteWatch uses them like this:
+
+| Variable | Value | Where it is set |
+|---|---|---|
+| `DATABASE_URL` | pooled string of the application role (e.g. `routewatch_app`) | the web host (Render) and your `.env` |
+| `MIGRATE_DATABASE_URL` | **direct** string of the owner role (e.g. `routewatch_owner`) | only your `.env`, where you run `db:migrate` / `db:import`; never on the web host |
+| `DB_SSL` | `verify-full` | both |
+
+Paste the strings only into `.env` or the host's secret settings, never into code, chat or screenshots.
+An `sslmode=` inside a connection string takes precedence over `DB_SSL`.
+
+What the code enforces (`db-config.js`):
+- **Migrations and imports refuse a pooled host.** `db:migrate` holds a session-level advisory lock for the whole run,
+  which a transaction-mode pooler cannot keep.
+- **No silent fallback to the application account.** With `NODE_ENV=production`, or when the application connection is
+  a Neon or pooled host, `db:migrate` and `db:import` stop unless an owner account is configured.
+- **Both connections must name the same database** (and, on Neon, the same endpoint) or the migration stops before changing anything.
+- **Privileges** are granted to the user name in `DATABASE_URL` (or `DB_USER`) after each migration; if they are not, the log says why.
+- **Pooled connections get no timeout startup parameters** (Neon's pooler refuses them). Instead every transaction sets
+  `statement_timeout` and `idle_in_transaction_session_timeout` with `set_config(..., true)`. For single queries outside a
+  transaction, set a role default once (Neon SQL Editor), otherwise the server warns at startup:
+
+  ```sql
+  ALTER ROLE routewatch_app SET statement_timeout = '10s';
+  ALTER ROLE routewatch_app SET idle_in_transaction_session_timeout = '15s';
+  ```
+
+Local development is unchanged: `DB_*` + `MIGRATE_DB_*` against localhost, or a single account if you prefer.
