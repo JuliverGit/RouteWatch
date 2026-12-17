@@ -19,7 +19,8 @@ import { routing, startRouting, requestRetry, reloadRouting } from "./routing.js
 import { roadGeometry } from "./roadgeo.js";
 import { ingest, snapshot, staffSnapshot, trackingSource, trackingStats, watchConnections, forget, forgetAll, fleetContext } from "./tracking.js";
 import { fork } from "node:child_process";
-import { deviceForBus, setSimulation } from "./devices.js";
+import { deviceForBus, setSimulation, restoreSimulatorTokens } from "./devices.js";
+import { trustProxySetting, simulatorMode } from "./runtime-config.js";
 import { createAlert, updateAlert, publishAlert, resolveAlert, listActive, listManage, listNotifications, markRead, markAllRead, CATEGORIES, SEVERITIES, AUDIENCES, canManage } from "./alerts.js";
 import { listBuses, getBus, createBus, updateBus, STATUSES } from "./buses.js";
 import { ACTIONS, occupancyView, assignedBus, listConductors, assignConductor, changeCount } from "./occupancy.js";
@@ -44,9 +45,18 @@ try {
 const A = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 const PORT = Number(process.env.PORT || 5000);
+// Client addresses (login limits, audit log) behind a hosting proxy. See runtime-config.js; a wrong value stops the server.
+let PROXY_HOPS;
+try { PROXY_HOPS = trustProxySetting(process.env.TRUST_PROXY_HOPS); }
+catch (e) { console.error(`[config] cannot start: ${e.message}`); process.exit(1); }
 
 const app = express();
 app.disable("x-powered-by");
+// Express takes req.ip from X-Forwarded-For, counting PROXY_HOPS entries from the right (the entries our own proxies added).
+// Anything a client writes further to the left is ignored. 0 = no proxy: req.ip is the connecting address.
+app.set("trust proxy", PROXY_HOPS || false);
+if (PROXY_HOPS) console.log(`[proxy] client address taken from X-Forwarded-For, trusting ${PROXY_HOPS} proxy hop(s) (TRUST_PROXY_HOPS)`);
+else if (process.env.NODE_ENV === "production") console.warn("[proxy] TRUST_PROXY_HOPS is not set: behind a hosting proxy every visitor would share the proxy's address for login limits and the audit log");
 app.use(securityHeaders);
 // A response is sent only after the audit entries logged so far have been written to the database. So when a user (or a
 // test) sees the answer to a login, a denial or a change, its audit record already exists. Normally this adds no delay.
@@ -105,6 +115,10 @@ const LOGIN_MAX = Number(process.env.LOGIN_MAX_ATTEMPTS || 5); // failed attempt
 const LOGIN_WINDOW_MS = Number(process.env.LOGIN_WINDOW_MINUTES || 15) * 60_000;
 const accountLimiter = createLimiter({ max: LOGIN_MAX, windowMs: LOGIN_WINDOW_MS });
 const ipLimiter = createLimiter({ max: LOGIN_MAX * 4, windowMs: LOGIN_WINDOW_MS });
+// Failed attempts per ACCOUNT from all addresses together. It does not depend on the client address, so even if an address could
+// be faked (a misconfigured proxy, or a request sent around the proxy) guessing one account's password stays limited.
+// The price: someone could lock a known account for one window by failing on purpose.
+const userLimiter = createLimiter({ max: LOGIN_MAX * 4, windowMs: LOGIN_WINDOW_MS });
 
 app.post("/api/login", A(async (req, res, next) => {
   try {
@@ -114,10 +128,11 @@ app.post("/api/login", A(async (req, res, next) => {
 
     const ipKey = req.ip;
     const accountKey = `${req.ip}|${username.trim().toLowerCase()}`;
-    const wait = Math.max(ipLimiter.blockedFor(ipKey), accountLimiter.blockedFor(accountKey));
     // The account name is only written to the audit log when it exists, so a password
     // typed into the username box by mistake is never recorded. "username" may also be the account's email address.
     const known = await findUserByLogin(username);
+    const userKey = known ?? username.trim().toLowerCase(); // the account itself, whether it was typed as username or email
+    const wait = Math.max(ipLimiter.blockedFor(ipKey), accountLimiter.blockedFor(accountKey), userLimiter.blockedFor(userKey));
     if (wait) {
       audit({ action: "login_locked", target: known, outcome: "denied", ip: req.ip });
       res.set("Retry-After", String(wait));
@@ -126,7 +141,7 @@ app.post("/api/login", A(async (req, res, next) => {
 
     const user = username.length <= EMAIL_MAX && password.length <= 72 ? await verifyCredentials(username, password) : null;
     if (!user) {
-      ipLimiter.fail(ipKey); accountLimiter.fail(accountKey);
+      ipLimiter.fail(ipKey); accountLimiter.fail(accountKey); userLimiter.fail(userKey);
       audit({ action: "login_failed", target: known, outcome: "failure", ip: req.ip });
       return res.status(401).json({ error: "Invalid username or password." });
     }
@@ -135,7 +150,7 @@ app.post("/api/login", A(async (req, res, next) => {
       return res.status(403).json({ error: "Your account has no valid role. Contact an administrator." });
     }
 
-    accountLimiter.reset(accountKey);
+    accountLimiter.reset(accountKey); userLimiter.reset(userKey);
     await destroySession(req.sessionToken); // always issue a fresh session id on login
     setSessionCookie(res, await createSession(user));
     audit({ action: "login", actor: user.username, role: user.role, ip: req.ip });
@@ -758,11 +773,21 @@ async function applyTrackedNow(req) {
 }
 await applyTracked(null);
 startRouting(); // load the road route (saved copy first, then OSRM) without delaying startup
+// Demo GPS simulator: development by default; in production only with SIMULATOR_IN_PRODUCTION=true. Before it starts, every
+// simulated device gets a working token (a restart on some hosts wipes the tokens file). Real GPS devices are never touched.
+const sim = simulatorMode(process.env);
+if (sim.enabled) {
+  try {
+    const t = await restoreSimulatorTokens();
+    if (t.issued || t.dropped) console.log(`[simulator] tokens: ${t.kept} kept, ${t.issued} new, ${t.dropped} removed (values are never logged)`);
+  } catch (e) { sim.enabled = false; sim.reason = `could not prepare device tokens (${e.code || e.message})`; }
+}
+console.log(`[simulator] ${sim.enabled ? "on" : "off"}: ${sim.reason}`);
 server.listen(PORT, () => {
   console.log(`RouteWatch server on http://localhost:${PORT}`);
-  // Development convenience: run the simulated GPS devices alongside the server. Never in production.
-  // It follows the simulated devices registered in Bus Management, so it starts even when there are none yet.
-  if (process.env.AUTO_SIMULATOR !== "off" && process.env.NODE_ENV !== "production") {
+  // The simulated GPS devices run alongside the server (see simulatorMode above). They follow the simulated devices registered in
+  // Bus Management, so the simulator starts even when there are none yet. Their positions are labelled "simulation", never "gps".
+  if (sim.enabled) {
     const sim = fork(new URL("./simulator.js", import.meta.url), { env: { ...process.env, SERVER_URL: `http://localhost:${PORT}` } });
     process.on("exit", () => sim.kill());
   }

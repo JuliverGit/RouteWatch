@@ -6,7 +6,9 @@
 //
 // The only file left here is the demo simulator's private token list (SIM_TOKENS_FILE). The simulator is a
 // separate process that has to HOLD its devices' tokens in order to send them, so they cannot live as hashes;
-// the file is git-ignored, mode 600, development-only, and is not part of the database.
+// the file is git-ignored, mode 600, and is not part of the database. It runs in development, and in production only when
+// SIMULATOR_IN_PRODUCTION=true. A hosting service may wipe this file on every restart (for example Render's free plan), so
+// before the simulator starts, restoreSimulatorTokens() gives each simulated device whose token is missing a NEW token.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +21,7 @@ export const DEVICE_ID_RE = /^[a-z0-9_-]{3,32}$/;
 export const SOURCES = ["simulation", "gps"]; // how the device obtains its coordinates; set here, never by the device
 
 const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+const newToken = () => "rwd_" + crypto.randomBytes(32).toString("base64url"); // 256 random bits
 
 // What the rest of the server may see about a device. Never includes the token hash.
 const view = (d) => ({ deviceId: d.device_id, busId: d.bus_id, source: d.source, active: d.active });
@@ -74,13 +77,50 @@ export async function setSimulation(busId, busName, enabled) {
   return true;
 }
 
+/**
+ * Which simulated devices can keep the token saved in the tokens file, and which need a new one. Pure (no I/O).
+ * devices: the ACTIVE simulation devices in the database, [{ deviceId, tokenHash }]. saved: the tokens file entries.
+ * A saved token is kept only when its hash matches the database, so a file from another machine or an older database is never trusted.
+ */
+export function planSimTokens(devices, saved, hash = sha) {
+  const byId = new Map((Array.isArray(saved) ? saved : []).filter((e) => e && typeof e.deviceId === "string").map((e) => [e.deviceId, e]));
+  const keep = [], issue = [];
+  for (const d of devices) {
+    const e = byId.get(d.deviceId);
+    if (e && typeof e.token === "string" && hash(e.token) === d.tokenHash) keep.push({ deviceId: d.deviceId, start: e.start, token: e.token });
+    else issue.push({ deviceId: d.deviceId, start: e?.start });
+  }
+  const active = new Set(devices.map((d) => d.deviceId));
+  const dropped = [...byId.keys()].filter((id) => !active.has(id)).length;
+  return { keep, issue, dropped };
+}
+
+/**
+ * Makes the tokens file match the database before the simulator starts: every active simulated device ends up with a working
+ * token (a new random one when the file lost it), and entries for devices that are gone are removed. Real GPS devices are not
+ * touched. Tokens are never logged or returned; only counts are. Returns { kept, issued, dropped }.
+ */
+export async function restoreSimulatorTokens() {
+  const rows = (await query("SELECT device_id, token_hash FROM tracking_devices WHERE source = 'simulation' AND active ORDER BY created_at, device_id")).rows;
+  const plan = planSimTokens(rows.map((r) => ({ deviceId: r.device_id, tokenHash: r.token_hash })), readSimTokens());
+  const list = [...plan.keep];
+  for (const d of plan.issue) {
+    const token = newToken();
+    // Only a simulated, active device can be changed here, even if the table changed in the meantime.
+    const r = await query("UPDATE tracking_devices SET token_hash = $2 WHERE device_id = $1 AND source = 'simulation' AND active", [d.deviceId, sha(token)]);
+    if (r.rowCount === 1) list.push({ deviceId: d.deviceId, start: d.start === "cdo" || d.start === "villanueva" ? d.start : list.length % 2 ? "cdo" : "villanueva", token });
+  }
+  if (plan.issue.length || plan.dropped) writeSimTokens(list);
+  return { kept: plan.keep.length, issued: list.length - plan.keep.length, dropped: plan.dropped };
+}
+
 /** Creates (or replaces) a device and returns its new token. The token is shown once and never stored. */
 export async function saveDevice({ deviceId, busId, source }) {
   const id = String(deviceId ?? "").toLowerCase();
   if (!DEVICE_ID_RE.test(id)) throw new Error("Device id must be 3-32 characters: letters, numbers, _ -");
   if (!/^[A-Za-z0-9_-]{2,16}$/.test(String(busId ?? ""))) throw new Error("Bus id must be 2-16 characters: letters, numbers, _ -");
   if (!SOURCES.includes(source)) throw new Error(`Source must be one of: ${SOURCES.join(", ")}`);
-  const token = "rwd_" + crypto.randomBytes(32).toString("base64url");
+  const token = newToken();
   try {
     await query(
       `INSERT INTO tracking_devices (device_id, bus_id, source, active, token_hash) VALUES ($1, $2, $3, true, $4)

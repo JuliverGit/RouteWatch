@@ -4,7 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node scripts/vercel-backend.mjs check",
     "build": "vite build",
+    "backend:set": "node scripts/vercel-backend.mjs set",
+    "test:unit": "node --test tests/vercel-config.test.mjs",
     "test:smoke": "node tests/run.mjs"
   },
   "dependencies": {

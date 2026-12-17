@@ -4,6 +4,7 @@
   "scripts": {
     "dev": "node --watch index.js",
     "start": "node index.js",
+    "test": "node --test tests/*.test.js",
     "seed-user": "node seed-user.js",
     "reset-password": "node reset-password.js",
     "seed-device": "node seed-device.js",
