@@ -21,6 +21,7 @@ import { ingest, snapshot, staffSnapshot, trackingSource, trackingStats, watchCo
 import { fork } from "node:child_process";
 import { deviceForBus, setSimulation, restoreSimulatorTokens } from "./devices.js";
 import { trustProxySetting, simulatorMode } from "./runtime-config.js";
+import { HEALTH_PATH, health } from "./health.js";
 import { createAlert, updateAlert, publishAlert, resolveAlert, listActive, listManage, listNotifications, markRead, markAllRead, CATEGORIES, SEVERITIES, AUDIENCES, canManage } from "./alerts.js";
 import { listBuses, getBus, createBus, updateBus, STATUSES } from "./buses.js";
 import { ACTIONS, occupancyView, assignedBus, listConductors, assignConductor, changeCount } from "./occupancy.js";
@@ -66,6 +67,7 @@ app.use((req, res, next) => {
   res.end = function (...args) { flushAudit().then(() => end.apply(this, args)); return this; };
   next();
 });
+app.get(HEALTH_PATH, health); // liveness for the hosting platform: before CORS and the session lookup, so it never queries the database (health.js)
 app.use(cors({ origin: ALLOWED_ORIGIN, credentials: true }));
 app.use(express.json({ limit: "2kb" }));
 app.use(attachUser);
