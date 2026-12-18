@@ -57,13 +57,14 @@ test("b. Neon (pooled or direct) and other remote servers are refused by local d
 });
 
 test("c. ROUTEWATCH_TARGET=neon never unlocks the API or the other local commands, even with .env.neon", () => {
-  for (const entry of ["index.js", "seed-user.js", "seed-device.js", "reset-password.js", "import-json.js", "simulator.js", ""])
-    refused({ ...MAINT }, entry, NEON_FILE, /accepted only by `npm run db:check:neon` and `npm run db:migrate:neon`/);
+  for (const entry of ["index.js", "seed-device.js", "reset-password.js", "import-json.js", "simulator.js", "seed-user.mjs", "seed-users.js", ""])
+    refused({ ...MAINT }, entry, NEON_FILE, /accepted only by `npm run db:check:neon`, `npm run db:migrate:neon` and `npm run seed-user:neon`/);
   refused({ ...MAINT, ...RENDER }, "index.js", NEON_FILE, /maintenance commands only, not for the web server/);
 });
 
-test("d. Neon maintenance: only db-check.js / migrate.js, only via --env-file=.env.neon, only pooled app + direct owner on one endpoint", () => {
-  assert.deepEqual(NEON_MAINTENANCE_SCRIPTS, ["db-check.js", "migrate.js"]);
+test("d. Neon maintenance: only db-check.js / migrate.js / seed-user.js, only via --env-file=.env.neon, only pooled app + direct owner on one endpoint", () => {
+  assert.deepEqual(NEON_MAINTENANCE_SCRIPTS, ["db-check.js", "migrate.js", "seed-user.js"]);
+  assert.ok(Object.isFrozen(NEON_MAINTENANCE_SCRIPTS));
   for (const entry of NEON_MAINTENANCE_SCRIPTS) {
     const a = ok(MAINT, entry, NEON_FILE);
     assert.equal(a.mode, "neon-maintenance");
@@ -87,6 +88,9 @@ test("d. Neon maintenance: only db-check.js / migrate.js, only via --env-file=.e
   assert.equal(serverEntry(path.join(SERVER, "migrate.js")), "migrate.js");
   assert.equal(serverEntry(path.join(SERVER, "tests", "migrate.js")), "");
   assert.equal(serverEntry(path.join(os.tmpdir(), "db-check.js")), "");
+  assert.equal(serverEntry(path.join(SERVER, "seed-user.js")), "seed-user.js");
+  assert.equal(serverEntry(path.join(SERVER, "tests", "seed-user.js")), "");
+  assert.equal(serverEntry(path.join(os.tmpdir(), "seed-user.js")), "");
   assert.equal(serverEntry(undefined), "");
 });
 

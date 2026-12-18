@@ -249,11 +249,17 @@ database other than local PostgreSQL (`db-guard.js`). Neon is reached only by:
 |---|---|
 | `npm run db:check:neon` | read-only check (`db-check.js`) |
 | `npm run db:migrate:neon` | migrations and grants (`migrate.js`, owner account) |
+| `npm run seed-user:neon -- <username> <role>` | creates ONE new account (`seed-user.js`, application account); never changes an existing one |
 
-Both run `node --env-file=.env.neon …`; a process started that way never loads `server/.env` as well. They are accepted
-only for those two scripts, only with `ROUTEWATCH_TARGET=neon` from `.env.neon`, and only with the Neon **pooled**
-application string and the Neon **direct** owner string on the same endpoint. `db:import`, the seed scripts,
+All three run `node --env-file=.env.neon …`; a process started that way never loads `server/.env` as well. They are accepted
+only for those three scripts, only with `ROUTEWATCH_TARGET=neon` from `.env.neon`, and only with the Neon **pooled**
+application string and the Neon **direct** owner string on the same endpoint. `db:import`, `seed-device`,
 `reset-password`, the simulator and the tests have no Neon mode.
+
+`seed-user:neon` additionally refuses `NEW_USER_PASSWORD` and any non-interactive terminal (run it in PowerShell or the
+VS Code terminal, not a piped shell), checks that the schema is at the latest version, prints the target (never a host
+name) and asks for the username again before it creates the account. The password is typed at a hidden prompt and
+only its bcrypt hash is sent to Neon. An existing username is refused, so existing accounts are never changed.
 
 On Render the web server accepts only the Neon pooled application string, and recognises Render by the variables Render
 sets itself (`RENDER=true`, `RENDER_SERVICE_TYPE=web`, `RENDER_SERVICE_ID`) together with `NODE_ENV=production`;

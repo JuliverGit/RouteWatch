@@ -18,7 +18,8 @@
     "db:import": "node import-json.js",
     "db:check": "node db-check.js",
     "db:check:neon": "node --env-file=.env.neon db-check.js",
-    "db:migrate:neon": "node --env-file=.env.neon migrate.js"
+    "db:migrate:neon": "node --env-file=.env.neon migrate.js",
+    "seed-user:neon": "node --env-file=.env.neon seed-user.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

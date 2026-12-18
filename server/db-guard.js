@@ -2,13 +2,15 @@
 // creates any connection pool, so every command is covered. Messages and labels never contain a host name, user name,
 // password or connection string.
 //
-//   local      every ordinary command (server, seed, reset, import, simulator, tests): local PostgreSQL only.
+//   local      every ordinary command (server, npm run seed-user / seed-device, reset, import, simulator, tests):
+//              local PostgreSQL only.
 //              Both the application connection (DATABASE_URL / DB_*) and the owner connection (MIGRATE_*) are checked.
 //   render     the web server (index.js) on Render: only the Neon POOLED application connection. Render is recognised by
 //              the variables Render itself sets (RENDER=true, RENDER_SERVICE_TYPE=web, RENDER_SERVICE_ID) together with
 //              NODE_ENV=production; NODE_ENV=production alone is not enough.
-//   neon maintenance   only `npm run db:check:neon` and `npm run db:migrate:neon`: the script must be server/db-check.js or
-//              server/migrate.js, started with `node --env-file=.env.neon`, and .env.neon must set ROUTEWATCH_TARGET=neon.
+//   neon maintenance   only `npm run db:check:neon`, `db:migrate:neon` and `seed-user:neon`: the script must be
+//              server/db-check.js, server/migrate.js or server/seed-user.js, started with `node --env-file=.env.neon`,
+//              and .env.neon must set ROUTEWATCH_TARGET=neon.
 //              The application connection must be Neon POOLED and the owner connection Neon DIRECT, on the same endpoint.
 // Anything that cannot be identified safely is refused.
 import path from "node:path";
@@ -16,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { dbTarget, ownerPrefix, isLocalHost, isPooledHost, neonEndpoint } from "./db-config.js";
 
 export const NEON_ENV_FILE = ".env.neon";
-export const NEON_MAINTENANCE_SCRIPTS = Object.freeze(["db-check.js", "migrate.js"]);
+export const NEON_MAINTENANCE_SCRIPTS = Object.freeze(["db-check.js", "migrate.js", "seed-user.js"]);
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 export const TARGET_LABEL = Object.freeze({
@@ -86,7 +88,7 @@ export function checkDatabaseAccess({ env = process.env, entry = "", execArgv = 
 
   if (sel === "neon") {
     if (!NEON_MAINTENANCE_SCRIPTS.includes(entry))
-      refuse("ROUTEWATCH_TARGET=neon is accepted only by `npm run db:check:neon` and `npm run db:migrate:neon`. This command uses local PostgreSQL only.");
+      refuse("ROUTEWATCH_TARGET=neon is accepted only by `npm run db:check:neon`, `npm run db:migrate:neon` and `npm run seed-user:neon`. This command uses local PostgreSQL only.");
     const files = envFilesFrom(execArgv);
     if (files.length !== 1 || path.basename(files[0]) !== NEON_ENV_FILE)
       refuse(`Neon maintenance settings must come from exactly one file, ${NEON_ENV_FILE} (node --env-file=${NEON_ENV_FILE}). Use the npm scripts.`);

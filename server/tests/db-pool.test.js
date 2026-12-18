@@ -118,16 +118,32 @@ test("guard: a local command pointed at Neon or another remote server is refused
   process.env.MIGRATE_DATABASE_URL = "";
 });
 
-test("guard: ROUTEWATCH_TARGET=neon and .env.neon do not unlock Neon for the server or the seed, reset and import scripts", async () => {
+test("guard: ROUTEWATCH_TARGET=neon and .env.neon do not unlock Neon for the server or the device, reset and import scripts", async () => {
   process.env.DATABASE_URL = NEON_POOLED; process.env.MIGRATE_DATABASE_URL = NEON_DIRECT;
   const before = connects;
-  for (const script of ["index.js", "seed-user.js", "seed-device.js", "reset-password.js", "import-json.js", "simulator.js"]) {
+  for (const script of ["index.js", "seed-device.js", "reset-password.js", "import-json.js", "simulator.js"]) {
     asNeonCommand(script);
-    try { await assert.rejects(async () => query("SELECT 1"), /accepted only by .npm run db:check:neon. and .npm run db:migrate:neon./, script); }
+    try { await assert.rejects(async () => query("SELECT 1"), /accepted only by .npm run db:check:neon., .npm run db:migrate:neon. and .npm run seed-user:neon./, script); }
     finally { asLocalCommand(); }
   }
   assert.equal(connects, before);
   process.env.DATABASE_URL = ""; process.env.MIGRATE_DATABASE_URL = "";
+});
+
+test("guard: seed-user:neon gets the Neon pooled application pool, and still only with .env.neon and ROUTEWATCH_TARGET=neon", async () => {
+  process.env.DATABASE_URL = NEON_POOLED; process.env.MIGRATE_DATABASE_URL = NEON_DIRECT;
+  asNeonCommand("seed-user.js");
+  try {
+    const before = connects;
+    await tx(async (c) => { await c.query("SELECT 1"); }); // the recorder, not a connection
+    assert.equal(connects, before + 1);
+    await close();
+    process.execArgv.splice(process.execArgv.indexOf(NEON_FILE_ARG), 1); // no .env.neon
+    await assert.rejects(async () => query("SELECT 1"), /exactly one file/);
+    process.execArgv.push(NEON_FILE_ARG); process.env.ROUTEWATCH_TARGET = ""; // no ROUTEWATCH_TARGET: local rule
+    await assert.rejects(async () => query("SELECT 1"), /uses local PostgreSQL only/);
+    assert.equal(connects, before + 1);
+  } finally { await close(); asLocalCommand(); process.env.DATABASE_URL = ""; process.env.MIGRATE_DATABASE_URL = ""; }
 });
 
 test("guard: on Render the web server gets the pooled application pool, never the owner pool", async () => {
