@@ -1,14 +1,19 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 // A dialog: focuses its first control, keeps Tab inside, closes on Escape or a click on the backdrop, and gives focus back on close.
+// The focus setup runs once, when the dialog opens. Parents often pass a new `onClose` function on every render (and the
+// management pages re-render every few seconds when they refresh their data), so the effect must not depend on it:
+// otherwise each refresh would move focus back to the first field while the user is typing. Escape uses the latest onClose.
 export function Modal({ title, onClose, children, labelledBy }) {
   const ref = useRef(null);
+  const closeRef = useRef(onClose);
+  useLayoutEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
     const prev = document.activeElement;
     const first = ref.current?.querySelector("input:not([disabled]), textarea:not([disabled]), select, button");
     first?.focus();
     const key = (e) => {
-      if (e.key === "Escape") return onClose();
+      if (e.key === "Escape") return closeRef.current();
       if (e.key !== "Tab") return; // keep keyboard focus inside the dialog
       const f = [...ref.current.querySelectorAll("input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])")];
       if (!f.length) return;
@@ -18,7 +23,7 @@ export function Modal({ title, onClose, children, labelledBy }) {
     };
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("keydown", key); prev?.focus?.(); };
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby={labelledBy} ref={ref}>
